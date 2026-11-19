@@ -31,6 +31,11 @@ class Prefs(private val ctx: Context) {
         get() = p.getString("name", "") ?: ""
         set(v) = p.edit().putString("name", v).apply()
 
+    /** The relay region the custom address was claimed in ("in", "eu" or "la"); empty for addresses made before it was remembered (India). */
+    var claimRegion: String
+        get() = p.getString("name_region", "") ?: ""
+        set(v) = p.edit().putString("name_region", v).apply()
+
     /** Server heap in MB; until the user picks one, a size that suits this phone. */
     var ramMb: Int
         get() = if (p.contains("ram")) p.getInt("ram", 2048) else Tuning.recommendedRamMb(deviceOf(ctx))

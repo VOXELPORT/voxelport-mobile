@@ -29,7 +29,7 @@ data class TunnelState(
     val name: String = "",
     val address: String = "",
     val pingMs: Int = 0,
-    /** The relay region in use ("in" or "eu") and the host players type with the port; set once it is chosen. */
+    /** The relay region in use ("in", "eu" or "la") and the host players type with the port; set once it is chosen. */
     val region: String = "",
     val host: String = "",
     val error: String = "",
@@ -66,7 +66,7 @@ class TunnelService : Service() {
         when (intent?.action) {
             ACTION_START -> start(intent.getBooleanExtra(EXTRA_BEDROCK, false))
             ACTION_CLAIM -> intent.getStringExtra(EXTRA_NAME)?.let { host?.claimName(it) }
-            ACTION_RELEASE -> { host?.releaseName(); Prefs(this).claimName = ""; _state.update { it.copy(name = "", address = "", nameError = "") } }
+            ACTION_RELEASE -> { host?.releaseName(); Prefs(this).claimName = ""; Prefs(this).claimRegion = ""; _state.update { it.copy(name = "", address = "", nameError = "") } }
             ACTION_STOP -> { stopTunnel(); stopSelf() }
         }
         return START_NOT_STICKY
@@ -93,7 +93,7 @@ class TunnelService : Service() {
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "VoxelPort:tunnel").apply { acquire() }
         val prefs = Prefs(this)
         _state.value = TunnelState(on = true, status = "Connecting…")
-        host = Mobile.start("android/${Updater.installedCode(this)}", prefs.token, 25565, if (bedrock) 19132 else 0, prefs.claimName, "auto", object : Listener {
+        host = Mobile.start("android/${Updater.installedCode(this)}", prefs.token, 25565, if (bedrock) 19132 else 0, prefs.claimName, NameRegion.forStart(prefs.claimName, prefs.claimRegion), object : Listener {
             override fun onEvent(kind: String, text: String, port: Long, name: String, address: String, pingMs: Long) {
                 // The relay's operator announcing something: "port" carries the seconds until it happens.
                 if (kind == "notice") { announce(text, port.toInt()); return }
@@ -101,7 +101,7 @@ class TunnelService : Service() {
                     when (kind) {
                         "region" -> s.copy(region = text, host = address)
                         "port" -> s.copy(port = port.toInt(), status = "Public", error = "")
-                        "name" -> { prefs.claimName = name; s.copy(name = name, address = address, nameError = "") }
+                        "name" -> { prefs.claimName = name; prefs.claimRegion = NameRegion.toRemember(name, s.region, prefs.claimRegion); s.copy(name = name, address = address, nameError = "") }
                         "name_error" -> s.copy(nameError = text)
                         "ping" -> s.copy(pingMs = pingMs.toInt())
                         "status" -> s.copy(status = text)
