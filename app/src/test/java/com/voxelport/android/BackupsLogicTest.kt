@@ -80,10 +80,16 @@ class BackupsLogicTest {
         assertEquals("The backup failed.", BackupsLogic.error("failed", "The backup failed: disk error"))
     }
 
+    @Test fun `a failed import says the world was left as it was`() {
+        val text = BackupsLogic.error("failed", "The import failed and your world was left as it was: disk error")
+        assertEquals("The import failed and your world was left as it was.", text)
+    }
+
     @Test fun `the result line says what happened`() {
         assertEquals("Backup saved.", BackupsLogic.result(BackupStatus(phase = "done", reason = "manual")))
         assertEquals("Backup saved.", BackupsLogic.result(BackupStatus(phase = "done", reason = "auto")))
         assertEquals("Restored. Start the server to play on it.", BackupsLogic.result(BackupStatus(phase = "done", reason = "restore")))
+        assertEquals("World imported. Start the server to play on it.", BackupsLogic.result(BackupStatus(phase = "done", reason = "import")))
         assertEquals(
             "That backup is gone.",
             BackupsLogic.result(BackupStatus(phase = "failed", reason = "restore", code = "missing", error = "x")),

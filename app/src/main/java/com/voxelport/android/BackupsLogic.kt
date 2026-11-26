@@ -33,6 +33,7 @@ object BackupsLogic {
         "manual" -> fill("You made this")
         "stop" -> fill("When the server stopped")
         "before-restore" -> fill("Saved before a restore")
+        "before-import" -> fill("Saved before an import")
         else -> reason
     }
 
@@ -66,6 +67,7 @@ object BackupsLogic {
         "bad-name" -> fill("That is not one of VoxelPort's backups.")
         "failed" ->
             if (message.startsWith("The restore failed")) fill("The restore failed and your world was left as it was.")
+            else if (message.startsWith("The import failed")) fill("The import failed and your world was left as it was.")
             else fill("The backup failed.")
         else -> fill("The backup failed.")
     }
@@ -74,6 +76,7 @@ object BackupsLogic {
     fun result(s: BackupStatus): String = when {
         s.phase == "failed" -> error(s.code, s.error)
         s.reason == "restore" -> fill("Restored. Start the server to play on it.")
+        s.reason == "import" -> fill("World imported. Start the server to play on it.")
         else -> fill("Backup saved.")
     }
 

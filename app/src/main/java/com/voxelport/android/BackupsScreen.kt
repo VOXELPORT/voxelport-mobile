@@ -1,5 +1,6 @@
 package com.voxelport.android
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -48,6 +49,7 @@ fun BackupsScreen(files: Files, alive: Boolean, online: Boolean, onBack: () -> U
     var restoring by remember { mutableStateOf<BackupEntry?>(null) }
     var deleting by remember { mutableStateOf<BackupEntry?>(null) }
     var saving by remember { mutableStateOf<BackupEntry?>(null) }
+    var confirmImport by remember { mutableStateOf<Uri?>(null) }
     var note by remember { mutableStateOf("") }
 
     // Watch the job (it may be running in the server's process) and the list, while this screen is on.
@@ -80,6 +82,28 @@ fun BackupsScreen(files: Files, alive: Boolean, online: Boolean, onBack: () -> U
         note = ""
         if (alive) ServerService.send(ctx, ServerService.ACTION_BACKUP)
         else scope.launch(Dispatchers.IO) { runner.run("manual", live = false) }
+    }
+
+    fun importWorld(uri: Uri) {
+        note = ""
+        scope.launch {
+            val status = withContext(Dispatchers.IO) {
+                val tmp = File(ctx.cacheDir, "vp-import-${System.currentTimeMillis()}.zip")
+                try {
+                    ctx.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it, 1 shl 16) } }
+                        ?: return@withContext BackupStatus(error = "That file could not be opened.", code = "bad-backup")
+                    runner.importWorld(tmp)
+                } finally {
+                    tmp.delete()
+                }
+            }
+            items = withContext(Dispatchers.IO) { Backups.list(files.backups) }
+            note = BackupsLogic.result(status)
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) confirmImport = uri
     }
 
     fun saveSettings(s: BackupSettings) {
@@ -123,6 +147,17 @@ fun BackupsScreen(files: Files, alive: Boolean, online: Boolean, onBack: () -> U
             ) { backupNow() }
             if (alive && !online) Text("Wait until the server is online, then you can back it up.", color = VP.Muted, fontSize = 12.sp)
             else if (alive) Text("The server is asked to save first, so the copy is complete. Players are not kicked.", color = VP.Muted, fontSize = 12.sp)
+        }
+
+        Panel {
+            PanelTitle("IMPORT A WORLD")
+            Text(
+                "Bring in a world from somewhere else — another host, a friend's copy, an old backup you downloaded. What is there now is saved first, so this can be undone.",
+                color = VP.Muted, fontSize = 13.sp,
+            )
+            VpButton("IMPORT WORLD", VP.Card, Modifier.fillMaxWidth(), enabled = !alive && !active) { importLauncher.launch(arrayOf("application/zip", "*/*")) }
+            if (alive) Text("Stop the server to import a world.", color = VP.Muted, fontSize = 12.sp)
+            else Text("Pick a .zip file with the world in it.", color = VP.Muted, fontSize = 12.sp)
         }
 
         Panel {
@@ -201,6 +236,20 @@ fun BackupsScreen(files: Files, alive: Boolean, online: Boolean, onBack: () -> U
                 }) { Text("Restore") }
             },
             dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } },
+        )
+    }
+    confirmImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { confirmImport = null },
+            title = { Text("Import this world?") },
+            text = { Text("Your current world is replaced with the one in that file. What is there now is saved as a backup first, so you can undo this.") },
+            confirmButton = {
+                TextButton({
+                    confirmImport = null
+                    importWorld(uri)
+                }) { Text("Import") }
+            },
+            dismissButton = { TextButton({ confirmImport = null }) { Text("Cancel") } },
         )
     }
     deleting?.let { b ->

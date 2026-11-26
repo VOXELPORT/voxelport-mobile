@@ -62,8 +62,8 @@ data class BackupSettings(val auto: Boolean = true, val intervalMin: Int = 30, v
 object Backups {
     const val META = "voxelport-backup.json"
     private const val FORMAT = 1
-    val REASONS = listOf("auto", "manual", "stop", "before-restore")
-    private val NAME = Regex("^(\\d{4})-(\\d{2})-(\\d{2})_(\\d{2})-(\\d{2})-(\\d{2})_(auto|manual|stop|before-restore)(?:-(\\d+))?\\.zip$")
+    val REASONS = listOf("auto", "manual", "stop", "before-restore", "before-import")
+    private val NAME = Regex("^(\\d{4})-(\\d{2})-(\\d{2})_(\\d{2})-(\\d{2})-(\\d{2})_(auto|manual|stop|before-restore|before-import)(?:-(\\d+))?\\.zip$")
 
     /** The small files worth keeping with the world: who may join, who is an operator. */
     val CONFIG_FILES = listOf("whitelist.json", "ops.json", "banned-players.json", "banned-ips.json")
@@ -366,6 +366,69 @@ object Backups {
         tmp.deleteRecursively()
         old.deleteRecursively() // the "before restore" backup holds the previous world
         return Restored(meta.levelName, previous, safety?.name)
+    }
+
+    // ─── Importing a foreign world ────────────────────────────────────────────────────────
+
+    /** Where in a foreign zip's entry names the world actually is: "" for the zip root, or one leading path segment. */
+    private fun foreignWorldPrefix(zip: ZipFile): String {
+        for (e in zip.entries()) {
+            if (e.isDirectory) continue
+            val name = e.name
+            if (name == "level.dat") return ""
+            if (name.count { it == '/' } == 1 && name.endsWith("/level.dat")) return name.substringBefore('/') + "/"
+        }
+        throw BackupException("no-world", "That file does not contain a Minecraft world (no level.dat was found).")
+    }
+
+    /**
+     * Brings in a world from a zip that is not one of our own backups: another host's export, a friend's copy,
+     * whatever shape it is in. The world may sit at the zip's root or one folder down (how Aternos and a plain
+     * "world" folder zipped by hand both come out). Safety and rollback work exactly like [restore]: the current
+     * world is saved first, the new one is only swapped in once it has been fully unpacked and checked.
+     */
+    fun importWorld(
+        serverDir: File, backupDir: File, source: File,
+        serverType: String? = null, version: String? = null, appBuild: String? = null,
+        onProgress: (phase: String, done: Long, total: Long) -> Unit = { _, _, _ -> },
+    ): Restored {
+        onProgress("checking", 0, 0)
+        val prefix = try { ZipFile(source).use { foreignWorldPrefix(it) } }
+        catch (e: Exception) { if (e is BackupException) throw e; throw BackupException("bad-backup", "That file can't be read (${e.message}).") }
+
+        val previous = levelName(serverDir)
+        var safety: BackupResult? = null
+        if (existingWorlds(serverDir, previous).isNotEmpty()) {
+            onProgress("saving-current", 0, 0)
+            safety = create(serverDir, backupDir, "before-import", serverType = serverType, version = version, appBuild = appBuild)
+        }
+
+        val id = System.currentTimeMillis()
+        val tmp = File(serverDir, ".vp-import-$id")
+        val old = File(serverDir, ".vp-old-$id")
+        val moved = mutableListOf<String>()
+        try {
+            tmp.mkdirs()
+            onProgress("unpacking", 0, 0)
+            extractAll(source, tmp) { }
+            val unpackedRoot = if (prefix.isEmpty()) tmp else File(tmp, prefix.removeSuffix("/"))
+            if (!File(unpackedRoot, "level.dat").isFile) throw BackupException("no-world", "That file does not contain a Minecraft world (no level.dat was found).")
+            File(unpackedRoot, SESSION_LOCK).delete() // the source's own lock is never ours to carry over
+
+            onProgress("swapping", 0, 0)
+            old.mkdirs()
+            if (isRealDir(File(serverDir, previous))) { rename(File(serverDir, previous), File(old, previous)); moved += previous }
+            rename(unpackedRoot, File(serverDir, previous))
+        } catch (e: Exception) {
+            for (w in moved) runCatching { rename(File(old, w), File(serverDir, w)) }
+            tmp.deleteRecursively()
+            old.deleteRecursively()
+            if (e is BackupException) throw e
+            throw BackupException("failed", "The import failed and your world was left as it was: ${e.message}")
+        }
+        tmp.deleteRecursively()
+        old.deleteRecursively()
+        return Restored(previous, previous, safety?.name)
     }
 
     // ─── Housekeeping ─────────────────────────────────────────────────────────────────────

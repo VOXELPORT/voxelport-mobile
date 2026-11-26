@@ -163,6 +163,28 @@ class BackupRunner(
         }
     }
 
+    /** Brings in a world from a foreign zip (not one of our own backups). The server must be stopped (the caller checks). */
+    fun importWorld(source: File): BackupStatus {
+        if (!inThisProcess.compareAndSet(false, true)) return BackupStatus(error = "A backup or restore is already running.", code = "busy")
+        if (status().isActive(now())) {
+            inThisProcess.set(false)
+            return BackupStatus(error = "A backup or restore is already running.", code = "busy")
+        }
+        try {
+            write(BackupStatus(true, "import", "checking"))
+            val r = Backups.importWorld(place.server, dir, source, serverType = place.type(), version = place.version(), appBuild = appBuild, onProgress = throttled("import"))
+            val done = BackupStatus(false, "import", "done", finishedAt = now(), lastName = r.safetyBackup ?: "")
+            write(done)
+            return done
+        } catch (e: Exception) {
+            val f = failure("import", e)
+            write(f)
+            return f
+        } finally {
+            inThisProcess.set(false)
+        }
+    }
+
     /** Waits until the server says it has saved (after `save-all flush`), looking only at what it wrote after [mark]. */
     private fun waitForSaved(mark: Long, timeoutMs: Long): Boolean {
         val deadline = now() + timeoutMs
