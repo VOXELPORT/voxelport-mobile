@@ -83,4 +83,9 @@ class Prefs(private val ctx: Context) {
     var version: String
         get() = p.getString("version", "") ?: ""
         set(v) = p.edit().putString("version", v).apply()
+
+    /** Stop the server by itself once nobody has played for a while. Off until the user turns it on. */
+    var sleep: SleepSettings
+        get() = SleepSettings.parse(p.getString("sleep", null))
+        set(v) = p.edit().putString("sleep", v.toJson()).apply()
 }

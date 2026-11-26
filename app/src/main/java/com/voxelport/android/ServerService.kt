@@ -18,6 +18,7 @@ class ServerService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var schedule: BackupSchedule? = null
     private var backupRunner: BackupRunner? = null
+    private var sleepSchedule: SleepSchedule? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -51,6 +52,7 @@ class ServerService : Service() {
         val place = BackupPlace.of(f)
         val runner = BackupRunner(place, appBuild(this)).also { backupRunner = it }
         schedule = BackupSchedule(place, runner, { Jvm.command(it) }).also { it.start() }
+        sleepSchedule = SleepSchedule(f.log, { prefs.sleep }, { sleep() }).also { it.start() }
         thread(name = "minecraft-server") {
             // Fit the server to this phone (view distance, mob limits, threads) and pick JVM flags for it.
             // Data saver also shrinks the world sent to each player, so hosting uses less data.
@@ -81,11 +83,18 @@ class ServerService : Service() {
         thread(name = "vp-stop") {
             runCatching { schedule?.backupBeforeStop() }
             schedule?.stop()
+            sleepSchedule?.stopWatching()
             Jvm.command("stop")
             // Paper saves the world and exits by itself; this is the backstop.
             Thread.sleep(45_000)
             Process.killProcess(Process.myPid())
         }
+    }
+
+    /** Stopped itself because nobody has played for a while: say so (not a crash), then stop normally. */
+    private fun sleep() {
+        Notify.alert(this, t("Server went to sleep"), t("Nobody was playing, so the server stopped to save battery. Open VoxelPort to start it again."))
+        stop()
     }
 
     /** "Back up now" from the app, while the server is running: the server is told to save, then the world is copied. */

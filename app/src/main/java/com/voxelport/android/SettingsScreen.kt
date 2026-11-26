@@ -2,6 +2,7 @@ package com.voxelport.android
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -106,6 +107,31 @@ fun SettingsScreen(files: Files, alive: Boolean, onBack: () -> Unit, onRestart: 
                 fontSize = 13.sp, color = VP.Ink,
             )
             Text("View and simulation distance (below) change at once; the engine tuning applies from the next start.", color = Muted, fontSize = 12.sp)
+        }
+
+        var sleep by remember { mutableStateOf(prefs.sleep) }
+        Panel {
+            PanelTitle("AUTO-SLEEP")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Stop when nobody is playing", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(sleep.auto, { sleep = sleep.copy(auto = it); prefs.sleep = sleep })
+            }
+            if (sleep.auto) {
+                Text("After", fontSize = 12.sp, color = Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (m in SleepSettings.IDLES) {
+                        val sel = m == sleep.idleMin
+                        Box(
+                            Modifier.border(2.dp, Ink).background(if (sel) Gold else Card).clip(RoundedCornerShape(10.dp))
+                                .clickable { sleep = sleep.copy(idleMin = m); prefs.sleep = sleep }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) { Text(if (m < 60) "$m min" else "${m / 60} hour", fontSize = 13.sp, fontWeight = if (sel) FontWeight.Black else FontWeight.Normal, color = Ink) }
+                    }
+                }
+            }
+            Text(
+                "Saves battery on a phone nobody is playing on. Starting it again is one tap in the app; it does not start itself back up when a friend tries to join.",
+                color = Muted, fontSize = 12.sp,
+            )
         }
 
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, VP.Line, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
