@@ -107,4 +107,4 @@ The dev app has its own identity, so sign in to Discord once in it. Do not run i
   (`assets/jre25-arm64.tar.xz`). Put `sdk.dir=C:/path/to/sdk` in `local.properties` (forward slashes).
 - `tools/publish-release.sh` is how the official build is published to voxelport.in. It reads the version
   from the APK itself, refuses to publish an older build over a newer one and writes the update manifest
-  the app checks. It runs on VoxelPort's own server and is here for reference.
+  the app checks. VoxelPort runs it to publish its own builds; you do not need it.
