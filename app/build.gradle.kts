@@ -32,7 +32,7 @@ android {
         applicationId = "com.voxelport.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
+        versionCode = 24
         versionName = "1.0.0"
         // The bundled Java runtime is arm64 only; every phone that can host a server is arm64.
         // Where this build looks for updates (comma separated), and whether it is the dev build.
