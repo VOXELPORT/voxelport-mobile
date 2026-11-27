@@ -18,7 +18,6 @@ class ServerService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var schedule: BackupSchedule? = null
     private var backupRunner: BackupRunner? = null
-    private var sleepSchedule: SleepSchedule? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -30,7 +29,8 @@ class ServerService : Service() {
         when (intent?.action) {
             ACTION_START -> start(intent.getIntExtra(EXTRA_RAM_MB, 2048))
             ACTION_COMMAND -> intent.getStringExtra(EXTRA_LINE)?.let { if (running) Jvm.command(it) }
-            ACTION_STOP -> stop()
+            ACTION_STOP -> stop(keepSharing = false)
+            ACTION_SLEEP -> stop(keepSharing = true)
             ACTION_BACKUP -> backupNow()
         }
         return START_NOT_STICKY
@@ -52,7 +52,6 @@ class ServerService : Service() {
         val place = BackupPlace.of(f)
         val runner = BackupRunner(place, appBuild(this)).also { backupRunner = it }
         schedule = BackupSchedule(place, runner, { Jvm.command(it) }).also { it.start() }
-        sleepSchedule = SleepSchedule(f.log, { prefs.sleep }, { sleep() }).also { it.start() }
         thread(name = "minecraft-server") {
             // Fit the server to this phone (view distance, mob limits, threads) and pick JVM flags for it.
             // Data saver also shrinks the world sent to each player, so hosting uses less data.
@@ -72,8 +71,9 @@ class ServerService : Service() {
         }
     }
 
-    private fun stop() {
-        TunnelService.send(this, TunnelService.ACTION_STOP) // no server, nothing to make public
+    /** [keepSharing]: going to sleep, so the tunnel stays up to hear that someone wants to join. */
+    private fun stop(keepSharing: Boolean) {
+        if (!keepSharing) TunnelService.send(this, TunnelService.ACTION_STOP) // no server, nothing to make public
         if (!running) {
             stopSelf()
             Process.killProcess(Process.myPid())
@@ -83,18 +83,11 @@ class ServerService : Service() {
         thread(name = "vp-stop") {
             runCatching { schedule?.backupBeforeStop() }
             schedule?.stop()
-            sleepSchedule?.stopWatching()
             Jvm.command("stop")
             // Paper saves the world and exits by itself; this is the backstop.
             Thread.sleep(45_000)
             Process.killProcess(Process.myPid())
         }
-    }
-
-    /** Stopped itself because nobody has played for a while: say so (not a crash), then stop normally. */
-    private fun sleep() {
-        Notify.alert(this, t("Server went to sleep"), t("Nobody was playing, so the server stopped to save battery. Open VoxelPort to start it again."))
-        stop()
     }
 
     /** "Back up now" from the app, while the server is running: the server is told to save, then the world is copied. */
@@ -114,6 +107,7 @@ class ServerService : Service() {
         const val ACTION_START = "start"
         const val ACTION_COMMAND = "command"
         const val ACTION_STOP = "stop"
+        const val ACTION_SLEEP = "sleep"
         const val ACTION_BACKUP = "backup"
         const val EXTRA_RAM_MB = "ram"
         const val EXTRA_LINE = "line"

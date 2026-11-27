@@ -5,7 +5,9 @@ package com.voxelport.android
  * can be unit-tested. Bedrock players (through Floodgate) show up with a leading dot, like ".Alex".
  */
 object Players {
-    private val line = Regex("""\]: ([A-Za-z0-9_.\-]{1,32}) (joined|left) the game\s*$""")
+    // Anchored to the log line's own front, so nothing typed in chat can pass for the server. Some Paper versions
+    // put "System chat:" before their own announcements.
+    private val line = Regex("""^\[[^\]]*\](?: \[[^\]]*\])?:\s*(?:System chat: )?([A-Za-z0-9_.\-]{1,32}) (joined|left) the game\s*$""")
 
     /** [online] after reading [lines]: joins add a name, leaves remove it. Order of arrival is kept. */
     fun apply(online: List<String>, lines: List<String>): List<String> {

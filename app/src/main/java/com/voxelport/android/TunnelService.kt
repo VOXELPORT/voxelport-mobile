@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -39,6 +41,10 @@ data class TunnelState(
     val notice: String = "",
     /** What the relay's operator announced ("the relay will restart"), until it is withdrawn or the tunnel stops. */
     val announcement: Announcement? = null,
+    /** Whether this relay can wake a sleeping server. The server only sleeps while it can. */
+    val wakeable: Boolean = false,
+    /** Whether the server is running, stopped to save battery (a join wakes it), or on its way between the two. */
+    val sleep: SleepPhase = SleepPhase.AWAKE,
 )
 
 /** An announcement from the relay. [dueAtMs] is when it happens (wall clock), 0 when no time was given. */
@@ -52,6 +58,10 @@ class TunnelService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var dataWatch: Job? = null
     private var noticeJob: Job? = null
+    private var sleepWatch: Job? = null
+    private val sleeper = SleepMachine()
+    /** Makes the sleep loop look at once instead of at its next turn (someone is waiting to join). */
+    private val sleepNudge = Channel<Unit>(Channel.CONFLATED)
     /** The announcement last said in the game's chat, and when: a reconnect hands the same one over again. */
     private var lastSaid: Pair<String, Long>? = null
 
@@ -68,6 +78,7 @@ class TunnelService : Service() {
             ACTION_CLAIM -> intent.getStringExtra(EXTRA_NAME)?.let { host?.claimName(it) }
             ACTION_RELEASE -> { host?.releaseName(); Prefs(this).claimName = ""; Prefs(this).claimRegion = ""; _state.update { it.copy(name = "", address = "", nameError = "") } }
             ACTION_STOP -> { stopTunnel(); stopSelf() }
+            ACTION_WAKE -> wakeServer()
         }
         return START_NOT_STICKY
     }
@@ -97,6 +108,7 @@ class TunnelService : Service() {
             override fun onEvent(kind: String, text: String, port: Long, name: String, address: String, pingMs: Long) {
                 // The relay's operator announcing something: "port" carries the seconds until it happens.
                 if (kind == "notice") { announce(text, port.toInt()); return }
+                if (kind == "wake") { wakeServer(); return }
                 _state.update { s ->
                     when (kind) {
                         "region" -> s.copy(region = text, host = address)
@@ -104,7 +116,9 @@ class TunnelService : Service() {
                         "name" -> { prefs.claimName = name; prefs.claimRegion = NameRegion.toRemember(name, s.region, prefs.claimRegion); s.copy(name = name, address = address, nameError = "") }
                         "name_error" -> s.copy(nameError = text)
                         "ping" -> s.copy(pingMs = pingMs.toInt())
-                        "status" -> s.copy(status = text)
+                        // A status line means (re)connecting: until the relay says so again, it cannot wake anything.
+                        "status" -> s.copy(status = text, wakeable = false)
+                        "wakeable" -> s.copy(wakeable = port == 1L)
                         "log", "udp_error", "listing_error" -> s.copy(notice = text)
                         "fatal" -> s.copy(error = text, status = "Stopped")
                         "error" -> s.copy(error = text)
@@ -116,6 +130,59 @@ class TunnelService : Service() {
         })
         DataMeter.beginSession()
         watchData(prefs)
+        watchSleep(prefs)
+    }
+
+    private fun wakeServer() {
+        sleeper.wake()
+        sleepNudge.trySend(Unit)
+    }
+
+    /**
+     * While public: puts an empty server to sleep and starts it again when someone wants to join. The tunnel stays up
+     * all along, and this runs here because only this process knows what the relay can do.
+     */
+    private fun watchSleep(prefs: Prefs) {
+        sleepWatch?.cancel()
+        sleeper.reset()
+        val files = Files(this)
+        val backups = BackupRunner(BackupPlace.of(files), ServerService.appBuild(this))
+        sleepWatch = scope.launch {
+            while (isActive) {
+                runCatching { sleepTick(prefs, files, backups) }
+                withTimeoutOrNull(if (sleeper.phase == SleepPhase.AWAKE) SLEEP_CHECK_MS else WAKE_CHECK_MS) { sleepNudge.receive() }
+            }
+        }
+    }
+
+    private fun sleepTick(prefs: Prefs, files: Files, backups: BackupRunner) {
+        val alive = ServerService.isAlive(this)
+        val ping = if (alive) runCatching { JSONObject(Mobile.pingLocal(25565)).optInt("players", 0) }.getOrNull() else null
+        val logged = if (alive && sleeper.phase == SleepPhase.AWAKE) runCatching { SleepLogic.online(files.log.readText()).size }.getOrDefault(0) else 0
+        val s = _state.value
+        val before = sleeper.phase
+        when (sleeper.tick(prefs.sleep, s.wakeable && s.port > 0, alive, ping, logged, backups.isBusy())) {
+            SleepAction.SLEEP -> {
+                host?.setAsleep(true) // first, so someone joining right now is told it is sleeping and not left hanging
+                ServerService.send(this, ServerService.ACTION_SLEEP)
+            }
+            SleepAction.START -> runCatching {
+                ServerService.send(this, ServerService.ACTION_START) { putExtra(ServerService.EXTRA_RAM_MB, prefs.ramMb) }
+            }.onFailure {
+                Notify.alert(this, "A friend is trying to join", "Android did not let the server start by itself. Open VoxelPort and press Wake now.")
+            }
+            SleepAction.TELL_AWAKE -> {
+                host?.setAsleep(false)
+                Notify.update(this, "Minecraft server is public", "Friends can join while this runs")
+            }
+            SleepAction.WAKE_FAILED -> Notify.alert(this, "The server didn't wake up", "Open VoxelPort and look at the Console.")
+            SleepAction.NONE -> {}
+        }
+        val phase = sleeper.phase
+        // Said once the server's process is gone: it shares this notification and takes it with it.
+        if (phase != before && phase == SleepPhase.ASLEEP) Notify.update(this, SLEEPING_TITLE, SLEEPING_TEXT)
+        if (phase != before && phase == SleepPhase.WAKING) Notify.update(this, "Waking the server", "A friend wants to join")
+        if (host != null) _state.update { it.copy(sleep = phase) }
     }
 
     /**
@@ -187,14 +254,14 @@ class TunnelService : Service() {
                                 address.ifEmpty { null },
                                 if (net.metered) t("{used} mobile data today", "used" to DataLogic.format(use.mobile)) else null,
                             )
-                            if (address.isNotEmpty()) Notify.update(this@TunnelService, "Minecraft server is public", parts.joinToString(" · "))
+                            if (address.isNotEmpty() && sleeper.phase == SleepPhase.AWAKE) Notify.update(this@TunnelService, "Minecraft server is public", parts.joinToString(" · "))
                         }
                     }
                     DataLogic.HostCheck.OVER_LIMIT -> {
                         Notify.alert(
                             this@TunnelService, "Stopped sharing your server",
                             t("Today's mobile-data limit ({limit}) is used up, so your server is no longer public.", "limit" to t(DataLogic.limitLabel(limit))) + " " +
-                                t("It is still running on your phone. Connect to Wi‑Fi to make it public again."),
+                                stillThere(),
                         )
                         stopSharing(); return@launch
                     }
@@ -202,7 +269,7 @@ class TunnelService : Service() {
                         Notify.alert(
                             this@TunnelService, "Stopped sharing your server",
                             t("Your phone is on mobile data and VoxelPort is set to Wi‑Fi only, so your server is no longer public.") + " " +
-                                t("It is still running on your phone. Connect to Wi‑Fi to make it public again."),
+                                stillThere(),
                         )
                         stopSharing(); return@launch
                     }
@@ -210,6 +277,11 @@ class TunnelService : Service() {
             }
         }
     }
+
+    /** What is left on the phone when sharing is cut off. */
+    private fun stillThere(): String =
+        if (sleeper.phase == SleepPhase.AWAKE) t("It is still running on your phone. Connect to Wi‑Fi to make it public again.")
+        else t("It was sleeping and stays stopped. Connect to Wi‑Fi, then press Play.")
 
     private fun stopSharing() {
         stopTunnel()
@@ -222,6 +294,9 @@ class TunnelService : Service() {
         noticeJob?.cancel()
         noticeJob = null
         lastSaid = null
+        sleepWatch?.cancel()
+        sleepWatch = null
+        sleeper.reset()
         host?.stop()
         host = null
         wake?.let { if (it.isHeld) it.release() }
@@ -244,11 +319,19 @@ class TunnelService : Service() {
         const val ACTION_STOP = "stop"
         const val ACTION_CLAIM = "claim"
         const val ACTION_RELEASE = "release"
+        const val ACTION_WAKE = "wake"
+        private const val SLEEP_CHECK_MS = 20_000L
+        private const val WAKE_CHECK_MS = 2_000L
+        private const val SLEEPING_TITLE = "Server sleeping"
+        private const val SLEEPING_TEXT = "A friend joining wakes it"
         const val EXTRA_BEDROCK = "bedrock"
         const val EXTRA_NAME = "name"
 
         private val _state = MutableStateFlow(TunnelState())
         val state: StateFlow<TunnelState> = _state
+
+        /** Before touching the server's files: a sleeping server must not be woken halfway through. */
+        fun endSleep(ctx: Context) { if (_state.value.sleep != SleepPhase.AWAKE) send(ctx, ACTION_STOP) }
 
         /** Clears the name error once the user starts a new claim. */
         fun clearNameError() = _state.update { it.copy(nameError = "") }

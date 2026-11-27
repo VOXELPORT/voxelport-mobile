@@ -1,11 +1,9 @@
 package com.voxelport.android
 
 import org.json.JSONObject
-import java.io.File
-import kotlin.concurrent.thread
 
-/** Automatic sleep settings: stop the server by itself once nobody has played for a while. Off until turned on. */
-data class SleepSettings(val auto: Boolean = false, val idleMin: Int = 20) {
+/** Automatic sleep: stop the server once nobody has played for a while, and start it again when a friend joins. */
+data class SleepSettings(val auto: Boolean = true, val idleMin: Int = 20) {
     companion object {
         val IDLES = listOf(10, 20, 30, 60)
         val IDLE_RANGE = 5..360
@@ -24,66 +22,113 @@ data class SleepSettings(val auto: Boolean = false, val idleMin: Int = 20) {
     fun toJson(): String = JSONObject().put("auto", auto).put("idleMin", idleMin).toString()
 }
 
-/**
- * Who is online, from the server's own console lines — plain logic, so it is unit-tested. The log has no
- * date in its timestamps, so "how long has it been empty" is not reconstructed from log text; [SleepSchedule]
- * tracks that itself (the last tick it saw anyone online), the same way [BackupSchedule] tracks the last backup.
- */
+/** Who is online, from the server's own console lines. */
 object SleepLogic {
-    private val line = Regex("""]: ([A-Za-z0-9_.\-]{1,32}) (joined|left) the game\s*$""")
+    private val colour = Regex("\u001B\\[[;\\d]*m")
 
     /** Who is online after replaying every join/leave line in [log], oldest first. */
-    fun online(log: String): List<String> {
-        var now = emptyList<String>()
-        for (l in log.lineSequence()) {
-            val m = line.find(l) ?: continue
-            val name = m.groupValues[1]
-            now = if (m.groupValues[2] == "joined") (if (name in now) now else now + name) else now - name
-        }
-        return now
-    }
-
-    fun dueToSleep(settings: SleepSettings, emptyMs: Long): Boolean = settings.auto && emptyMs >= settings.idleMin * 60_000L
+    fun online(log: String): List<String> = Players.apply(emptyList(), log.lines().map { it.replace(colour, "") })
 }
 
-/**
- * Stops the server by itself once nobody has played for the configured idle time. Runs next to the server (in
- * its process), the same way [BackupSchedule] does: about once a minute it looks at who is online and, once
- * that has been empty for long enough, calls [stop] exactly once. [settings] is read fresh on every tick, so a
- * setting change in the UI takes effect without restarting anything.
- */
-class SleepSchedule(private val log: File, private val settings: () -> SleepSettings, private val stop: () -> Unit, private val now: () -> Long = System::currentTimeMillis) {
-    @Volatile var ready = false
-        internal set
-    @Volatile private var stopped = false
-    private var lastOccupiedAt = -1L // -1 until the first tick after readiness sets it to "now"
-    private var asleep = false
+enum class SleepPhase { AWAKE, GOING_TO_SLEEP, ASLEEP, WAKING }
 
-    fun start() {
-        thread(name = "vp-sleep", isDaemon = true) {
-            while (!stopped) {
-                Thread.sleep(if (ready) CHECK_MS else READY_CHECK_MS)
-                if (!ready) { ready = BackupSchedule.serverReady(log); continue }
-                runCatching { tick() }
+enum class SleepAction { NONE, SLEEP, START, TELL_AWAKE, WAKE_FAILED }
+
+/**
+ * When to put the server to sleep and when to start it again. Plain logic: whoever owns it feeds it what it sees
+ * with [tick] and does what comes back.
+ *
+ * Time only counts as idle while the server could really sleep and be woken: public on a relay that can wake it, running,
+ * answering its status ping, nothing working on its files, and the setting on. Both the ping and the log are asked who is
+ * there, because a plugin can change the join messages and another can hide the ping's count.
+ */
+class SleepMachine(private val now: () -> Long = System::currentTimeMillis) {
+    @Volatile var phase = SleepPhase.AWAKE
+        private set
+    private var idleSince = NEVER
+    @Volatile private var wakeWanted = false
+    private var wakingSince = 0L
+    private var seenAlive = false
+    private var reportedSilent = false
+
+    /** [pingPlayers] is null when the server does not answer. [busy]: a backup or restore is working on the files. */
+    @Synchronized
+    fun tick(s: SleepSettings, wakeable: Boolean, alive: Boolean, pingPlayers: Int?, logPlayers: Int, busy: Boolean): SleepAction {
+        when (phase) {
+            SleepPhase.AWAKE -> {
+                if (!s.auto || !wakeable || !alive || busy || pingPlayers == null || pingPlayers > 0 || logPlayers > 0) {
+                    idleSince = NEVER
+                    return SleepAction.NONE
+                }
+                if (idleSince == NEVER) idleSince = now()
+                if (now() - idleSince < s.idleMin * 60_000L) return SleepAction.NONE
+                idleSince = NEVER
+                wakeWanted = false
+                phase = SleepPhase.GOING_TO_SLEEP
+                return SleepAction.SLEEP
+            }
+            SleepPhase.GOING_TO_SLEEP -> {
+                if (alive) return SleepAction.NONE // still saving
+                phase = SleepPhase.ASLEEP
+                return startIfWanted(busy)
+            }
+            SleepPhase.ASLEEP -> {
+                if (alive) { // started by hand
+                    waking(seen = true)
+                    return SleepAction.NONE
+                }
+                return startIfWanted(busy)
+            }
+            SleepPhase.WAKING -> {
+                if (alive) seenAlive = true
+                if (alive && pingPlayers != null) {
+                    phase = SleepPhase.AWAKE
+                    return SleepAction.TELL_AWAKE
+                }
+                if (!alive && (seenAlive || now() - wakingSince > APPEAR_MS)) {
+                    phase = SleepPhase.ASLEEP
+                    return SleepAction.WAKE_FAILED
+                }
+                // Running but silent: say so once, and keep waiting in case it is only slow.
+                if (!reportedSilent && now() - wakingSince >= SILENT_MS) {
+                    reportedSilent = true
+                    return SleepAction.WAKE_FAILED
+                }
+                return SleepAction.NONE
             }
         }
     }
 
-    fun stopWatching() { stopped = true }
-
-    fun tick() {
-        if (!ready || asleep) return
-        if (lastOccupiedAt < 0) lastOccupiedAt = now()
-        val text = runCatching { log.readText() }.getOrDefault("")
-        if (SleepLogic.online(text).isNotEmpty()) { lastOccupiedAt = now(); return }
-        if (SleepLogic.dueToSleep(settings(), emptyMs = now() - lastOccupiedAt)) {
-            asleep = true
-            stop()
-        }
+    /** Someone tried to join, or the person pressed Wake. */
+    fun wake() {
+        if (phase == SleepPhase.GOING_TO_SLEEP || phase == SleepPhase.ASLEEP) wakeWanted = true
     }
 
-    companion object {
-        private const val CHECK_MS = 60_000L
-        private const val READY_CHECK_MS = 5_000L
+    /** Sharing stopped: there is nothing to wake. */
+    @Synchronized
+    fun reset() {
+        phase = SleepPhase.AWAKE
+        idleSince = NEVER
+        wakeWanted = false
+    }
+
+    private fun startIfWanted(busy: Boolean): SleepAction {
+        if (!wakeWanted || busy) return SleepAction.NONE
+        waking(seen = false)
+        return SleepAction.START
+    }
+
+    private fun waking(seen: Boolean) {
+        phase = SleepPhase.WAKING
+        wakeWanted = false
+        wakingSince = now()
+        seenAlive = seen
+        reportedSilent = false
+    }
+
+    private companion object {
+        const val NEVER = -1L
+        const val APPEAR_MS = 30_000L
+        const val SILENT_MS = 5 * 60_000L
     }
 }
