@@ -3,6 +3,8 @@ package com.voxelport.android
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
@@ -59,6 +61,7 @@ class TunnelService : Service() {
     private var dataWatch: Job? = null
     private var noticeJob: Job? = null
     private var sleepWatch: Job? = null
+    private var networkWatch: ConnectivityManager.NetworkCallback? = null
     private val sleeper = SleepMachine()
     /** Makes the sleep loop look at once instead of at its next turn (someone is waiting to join). */
     private val sleepNudge = Channel<Unit>(Channel.CONFLATED)
@@ -131,6 +134,25 @@ class TunnelService : Service() {
         DataMeter.beginSession()
         watchData(prefs)
         watchSleep(prefs)
+        watchNetwork()
+    }
+
+    /** Wi-Fi to mobile data and back: reconnect at once instead of waiting for the dead connection to time out. */
+    private fun watchNetwork() {
+        unwatchNetwork()
+        val moves = NetworkSwitch()
+        val watch = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (moves.available(network.networkHandle)) host?.reconnect()
+            }
+        }
+        runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(watch) }
+            .onSuccess { networkWatch = watch }
+    }
+
+    private fun unwatchNetwork() {
+        networkWatch?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        networkWatch = null
     }
 
     private fun wakeServer() {
@@ -297,6 +319,7 @@ class TunnelService : Service() {
         sleepWatch?.cancel()
         sleepWatch = null
         sleeper.reset()
+        unwatchNetwork()
         host?.stop()
         host = null
         wake?.let { if (it.isHeld) it.release() }
