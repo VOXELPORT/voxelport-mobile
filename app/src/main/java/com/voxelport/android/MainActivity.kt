@@ -200,6 +200,7 @@ private fun App() {
 
     fun install() = scope.launch {
         error = ""
+        TunnelService.endSleep(ctx) // no friend may wake the server while its files are being replaced
         var bedrockProblem: String? = null
         try {
             withContext(Dispatchers.IO) {
@@ -546,6 +547,8 @@ private fun App() {
 
                 // ── Header ──
                 val st = status
+                // Stopped to save battery, or on its way there and back: friends can still wake it.
+                val dozing = tunnel.on && tunnel.sleep != SleepPhase.AWAKE
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Image(ImageBitmap.imageResource(R.drawable.vp_logo), null, Modifier.size(46.dp), filterQuality = FilterQuality.None)
                     Column(Modifier.weight(1f)) {
@@ -553,6 +556,7 @@ private fun App() {
                         Text(if (BuildConfig.IS_DEV) "DEV BUILD ${Updater.installedName(ctx)} · testing only" else "Host Minecraft from your phone", color = if (BuildConfig.IS_DEV) VP.Gold else VP.Muted, fontSize = 13.sp)
                     }
                     when {
+                        dozing && tunnel.sleep != SleepPhase.WAKING -> StatusPill("SLEEPING", VP.Diamond)
                         st != null -> StatusPill("ONLINE", VP.Grass)
                         alive -> StatusPill("STARTING", VP.Gold)
                         busy.isNotEmpty() -> StatusPill("WORKING", VP.Gold)
@@ -562,7 +566,7 @@ private fun App() {
 
                 if (!installed) PhoneCheckCard(phoneReport)
                 val fixNow = remember(log) { Fixes.detect(log) }
-                if (fixNow != null && status == null && !playing && fixNow.kind.name != fixHidden) FixCard(fixNow, { applyFix(fixNow) }, { fixHidden = fixNow.kind.name })
+                if (fixNow != null && status == null && !playing && !dozing && fixNow.kind.name != fixHidden) FixCard(fixNow, { applyFix(fixNow) }, { fixHidden = fixNow.kind.name })
 
                 // ── Server: one big button ──
                 Panel {
@@ -594,7 +598,7 @@ private fun App() {
                     }
 
                     val st2 = status
-                    PlaySteps(when { !installed -> 0; !alive || st2 == null -> 1; !tunnel.on -> 2; else -> 3 })
+                    PlaySteps(when { dozing -> 3; !installed -> 0; !alive || st2 == null -> 1; !tunnel.on -> 2; else -> 3 })
                     when {
                         playing -> {
                             VpButton(
@@ -602,6 +606,16 @@ private fun App() {
                                 VP.Gold, Modifier.fillMaxWidth(), enabled = false,
                             ) {}
                             TextButton({ playing = false }) { Text("Cancel") }
+                        }
+                        dozing -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            VpButton(
+                                if (tunnel.sleep == SleepPhase.WAKING) "WAKING UP…" else "WAKE NOW", VP.Grass, Modifier.weight(1f),
+                                enabled = tunnel.sleep == SleepPhase.ASLEEP && busy.isEmpty(),
+                            ) { TunnelService.send(ctx, TunnelService.ACTION_WAKE) }
+                            VpButton("STOP SHARING", VP.Red, Modifier.weight(1f)) {
+                                if (alive) ServerService.send(ctx, ServerService.ACTION_STOP)
+                                TunnelService.send(ctx, TunnelService.ACTION_STOP)
+                            }
                         }
                         !alive -> {
                             VpButton(if (installed) "PLAY" else "SET UP & PLAY", VP.Grass, Modifier.fillMaxWidth(), enabled = eula && busy.isEmpty()) { play() }
@@ -619,6 +633,8 @@ private fun App() {
                     }
                     Text(
                         when {
+                            dozing && tunnel.sleep == SleepPhase.WAKING -> "Waking up. The friend who joined can try again shortly."
+                            dozing -> "Sleeping to save battery. A friend joining wakes it. Keep this phone on and online."
                             st != null -> t("Online · {version} · {players}/{max} players", "version" to st.optString("version"), "players" to st.optInt("players"), "max" to st.optInt("max"))
                             alive -> "Starting… the first start on a phone can take a few minutes."
                             else -> "Stopped"

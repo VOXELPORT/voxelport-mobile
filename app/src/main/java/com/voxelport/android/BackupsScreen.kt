@@ -86,6 +86,7 @@ fun BackupsScreen(files: Files, alive: Boolean, online: Boolean, onBack: () -> U
 
     fun importWorld(uri: Uri) {
         note = ""
+        TunnelService.endSleep(ctx) // no friend may wake the server while the world is being replaced
         scope.launch {
             val status = withContext(Dispatchers.IO) {
                 val tmp = File(ctx.cacheDir, "vp-import-${System.currentTimeMillis()}.zip")
@@ -232,7 +233,10 @@ fun BackupsScreen(files: Files, alive: Boolean, online: Boolean, onBack: () -> U
                     restoring = null
                     note = ""
                     if (ServerService.isAlive(ctx)) note = BackupsLogic.restoreHint(true)
-                    else scope.launch(Dispatchers.IO) { runner.restore(b.name) }
+                    else {
+                        TunnelService.endSleep(ctx) // no friend may wake the server while the world is being replaced
+                        scope.launch(Dispatchers.IO) { runner.restore(b.name) }
+                    }
                 }) { Text("Restore") }
             },
             dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } },

@@ -113,7 +113,7 @@ fun SettingsScreen(files: Files, alive: Boolean, onBack: () -> Unit, onRestart: 
         Panel {
             PanelTitle("AUTO-SLEEP")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Stop when nobody is playing", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("Sleep when nobody is playing", fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Switch(sleep.auto, { sleep = sleep.copy(auto = it); prefs.sleep = sleep })
             }
             if (sleep.auto) {
@@ -129,7 +129,7 @@ fun SettingsScreen(files: Files, alive: Boolean, onBack: () -> Unit, onRestart: 
                 }
             }
             Text(
-                "Saves battery on a phone nobody is playing on. Starting it again is one tap in the app; it does not start itself back up when a friend tries to join.",
+                "Saves battery: the server stops while it is empty and starts again when a friend tries to join. They try again shortly after. Only while your server is public.",
                 color = Muted, fontSize = 12.sp,
             )
         }
