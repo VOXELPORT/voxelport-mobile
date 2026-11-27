@@ -1,6 +1,7 @@
 package com.voxelport.android
 
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,9 +53,10 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     var msg by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf<File?>(null) }
+    var working by remember { mutableStateOf(false) }
 
     val entries = remember(dir, tick) {
-        (dir.listFiles() ?: emptyArray()).sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+        (dir.listFiles { f -> !f.name.startsWith(".vp-import") } ?: emptyArray()).sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
     }
     val rel = dir.toRelativeString(root).ifEmpty { "server" }.let { if (it == "server") "server" else "server/$it" }
 
@@ -84,6 +86,30 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
         }
     }
 
+    /** A folder or a zip's contents into the folder on screen, with the result said out loud. */
+    fun bringIn(work: (File) -> File) {
+        val target = dir
+        working = true
+        msg = t("Copying… keep this screen open.")
+        scope.launch {
+            msg = withContext(Dispatchers.IO) {
+                try {
+                    t("Added the folder {name}. Restart the server to load it.", "name" to work(target).name)
+                } catch (e: FileImport.Refused) {
+                    refusal(e)
+                } catch (e: Exception) {
+                    t("Couldn't add it: {detail}", "detail" to (e.message ?: e.toString()))
+                }
+            }
+            working = false
+            tick++
+        }
+    }
+
+    val folderImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) bringIn { into -> FileImport.copyTree(PickedFolder.root(ctx, tree), into) }
+    }
+
     Column(Modifier.fillMaxSize().background(Paper).systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("FILES", fontSize = 30.sp, fontWeight = FontWeight.Black, color = Ink, modifier = Modifier.weight(1f))
@@ -101,12 +127,14 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Btn("+ IMPORT HERE", Gold) { importer.launch(arrayOf("*/*")) }
+            Btn("+ FOLDER", Card) { if (!working) folderImporter.launch(null) }
             Btn("New folder", Card) {
                 var i = 1; var nf = File(dir, "new folder")
                 while (nf.exists()) nf = File(dir, "new folder $i").also { i++ }
                 nf.mkdirs(); tick++
             }
         }
+        if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (msg.isNotEmpty()) Text(msg, color = Ink, fontSize = 13.sp)
         Text("Drop plugin .jar files in plugins/ (mods/ for Fabric). Changes apply when the server restarts.", color = Muted, fontSize = 12.sp)
 
@@ -128,6 +156,9 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
                                 color = Muted, fontSize = 12.sp,
                             )
                         }
+                        if (f.isFile && f.name.endsWith(".zip", ignoreCase = true)) {
+                            TextButton({ bringIn { into -> FileImport.unzip(f, into, f.name) } }, enabled = !working) { Text("Extract", color = Grass) }
+                        }
                         TextButton({ confirmDelete = f }) { Text("Delete", color = Red) }
                     }
                 }
@@ -143,6 +174,48 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
             confirmButton = { TextButton({ f.deleteRecursively(); confirmDelete = null; tick++ }) { Text("Delete", color = Red) } },
             dismissButton = { TextButton({ confirmDelete = null }) { Text("Cancel") } },
         )
+    }
+}
+
+private fun refusal(e: FileImport.Refused): String = when (e.code) {
+    "no-space" -> t("Not enough free space on the phone. Nothing was added.")
+    "unsafe" -> t("Refused: {detail}. Nothing was added.", "detail" to (e.message ?: ""))
+    "bad-zip" -> t("That file is not a readable zip.")
+    "too-big" -> t("Too big to add: {detail}. Nothing was added.", "detail" to (e.message ?: ""))
+    else -> t("Couldn't add it: {detail}", "detail" to (e.message ?: ""))
+}
+
+/** The folder chosen in Android's picker, read through the permission the picker granted. */
+private class PickedFolder(
+    private val ctx: android.content.Context,
+    private val tree: Uri,
+    private val id: String,
+    override val name: String,
+    override val isDirectory: Boolean,
+) : FileImport.Node {
+    override fun children(): List<FileImport.Node> {
+        val out = mutableListOf<FileImport.Node>()
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val cursor = ctx.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), columns, null, null, null)
+            ?: throw java.io.IOException("could not read the folder $name")
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                out += PickedFolder(ctx, tree, c.getString(0), c.getString(1) ?: "", c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR)
+            }
+        }
+        return out
+    }
+
+    override fun open(): java.io.InputStream =
+        ctx.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id)) ?: throw java.io.IOException("could not read $name")
+
+    companion object {
+        fun root(ctx: android.content.Context, tree: Uri): PickedFolder {
+            val id = DocumentsContract.getTreeDocumentId(tree)
+            val name = ctx.contentResolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, id), arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            return PickedFolder(ctx, tree, id, name?.ifBlank { null } ?: "folder", true)
+        }
     }
 }
 
