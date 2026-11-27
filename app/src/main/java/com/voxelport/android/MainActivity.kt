@@ -633,7 +633,7 @@ private fun App() {
                     }
                     Text(
                         when {
-                            dozing && tunnel.sleep == SleepPhase.WAKING -> "Waking up. The friend who joined can try again shortly."
+                            dozing && tunnel.sleep == SleepPhase.WAKING -> "Waking up. Friends can join in a moment."
                             dozing -> "Sleeping to save battery. A friend joining wakes it. Keep this phone on and online."
                             st != null -> t("Online · {version} · {players}/{max} players", "version" to st.optString("version"), "players" to st.optInt("players"), "max" to st.optInt("max"))
                             alive -> "Starting… the first start on a phone can take a few minutes."
