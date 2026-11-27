@@ -126,14 +126,14 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Btn("+ IMPORT HERE", Gold) { importer.launch(arrayOf("*/*")) }
-            Btn("+ FOLDER", Card) { if (!working) folderImporter.launch(null) }
-            Btn("New folder", Card) {
-                var i = 1; var nf = File(dir, "new folder")
-                while (nf.exists()) nf = File(dir, "new folder $i").also { i++ }
-                nf.mkdirs(); tick++
-            }
+            Btn("IMPORT FILES", Gold, Modifier.weight(1f)) { importer.launch(arrayOf("*/*")) }
+            Btn("IMPORT FOLDER", Card, Modifier.weight(1f)) { if (!working) folderImporter.launch(null) }
         }
+        TextButton({
+            var i = 1; var nf = File(dir, "new folder")
+            while (nf.exists()) nf = File(dir, "new folder $i").also { i++ }
+            nf.mkdirs(); tick++
+        }) { Text("New folder", color = Grass) }
         if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (msg.isNotEmpty()) Text(msg, color = Ink, fontSize = 13.sp)
         Text("Drop plugin .jar files in plugins/ (mods/ for Fabric). Changes apply when the server restarts.", color = Muted, fontSize = 12.sp)
@@ -230,10 +230,10 @@ private fun fileName(ctx: android.content.Context, uri: Uri): String? {
 }
 
 @Composable
-private fun Btn(label: String, color: Color, onClick: () -> Unit) {
+private fun Btn(label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(
         onClick, shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = if (color == Gold || color == Card) Ink else Color.White),
-        modifier = Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, VP.Line, RoundedCornerShape(10.dp)),
-    ) { Text(label, fontWeight = FontWeight.Black) }
+        modifier = modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, VP.Line, RoundedCornerShape(10.dp)),
+    ) { Text(label, fontWeight = FontWeight.Black, maxLines = 1) }
 }
