@@ -47,6 +47,7 @@ server too.
 
 - ▶️ **One big Play button:** it installs, starts the server and makes it public, step by step, and stops with a plain message if anything fails.
 - 📱 **Phone check on first launch:** looks at RAM, free storage, cores and Android, and says how many friends the phone can host.
+- 😴 **Auto-sleep with wake-on-join:** an empty public server stops to save battery and starts again when a friend tries to join (they try again after about a minute). On by default after 20 minutes; the phone has to stay on and online. Waking from a Bedrock device has not been tested yet.
 - ✅ **Test my address:** joins your own public address from the outside and says in plain words if friends can get in, or which step failed.
 - 👥 **Players tab:** who is online now, with Kick, Ban and a whitelist. The notification shows the player count and your address.
 - 🛠️ **One-tap fixes:** out of memory, a port still in use, a full phone or a broken world are spotted in the console, each with a button that fixes it.
@@ -54,10 +55,10 @@ server too.
 - 🧱 **A real Paper server**, with live console, a RAM slider and a performance profile (Low / Balanced / High) picked from your phone's RAM and cores. Fabric is available too, for mods.
 - 📱 **Bedrock players too:** one switch adds Geyser and Floodgate, so phone, console and Windows players join the same server.
 - 🏷️ **A custom address**, like `yourname.voxelport.in`, for supporters. Everyone else gets `play.voxelport.in:<port>`.
-- 🇮🇳🇪🇺 **Two relay regions:** the app measures India and Europe and picks the closer one.
+- 🌐 **Three relay regions:** the app measures India, Europe and Los Angeles and picks the closest one.
 - 🧩 **Plugins and mods in one tap:** browse [Modrinth](https://modrinth.com) from the app, install with the libraries they need, and every download is checked against Modrinth's checksum.
-- 📂 **File manager and settings editor:** browse the server folder, import `.jar` files from the phone, and edit `server.properties` as a form.
-- 💾 **World backups:** automatic backups while the server runs (only when the world changed) and a last one when you stop it, with one-tap restore.
+- 📂 **File manager and settings editor:** browse the server folder, import files or a whole folder from the phone, extract zip files, and edit `server.properties` as a form.
+- 💾 **World backups:** automatic backups while the server runs (only when the world changed) and a last one when you stop it, with one-tap restore. You can also import a world from another host's zip.
 - 📊 **Mobile-data meter:** set a daily limit (Wi-Fi only, 250 MB, 500 MB, 1 GB, 2 GB or none) and turn on **Data saver**, because a server on a phone can use a lot.
 - 🔋 **Keep it running with the screen off:** step-by-step help for Samsung, Xiaomi, Oppo, Vivo, Huawei and other phones, which are aggressive about killing background apps.
 - 🔁 **Address backup:** lock your address with a passphrase and save it to your Discord account, then restore it on a new phone or in the [desktop app](https://github.com/VOXELPORT/VoxelPort-App). VoxelPort cannot read the backup.
@@ -135,6 +136,8 @@ relay is the same Go code the desktop app and the command-line client use, compi
 | `app/src/main/java/.../MainActivity.kt`  | The screens and the whole host flow                               |
 | `ServerService.kt`, `TunnelService.kt`   | Foreground services: the Java server and the relay tunnel         |
 | `Setup.kt`, `Jvm.kt`                     | Unpacking Java, downloading Paper, building the launch command    |
+| `SleepLogic.kt`, `NetworkSwitch.kt`      | When to sleep and wake, and reconnecting after a network change   |
+| `FileImport.kt`                          | Importing folders and extracting zips safely                      |
 | `Tuning.kt`, `YamlEdit.kt`               | The performance profiles and the config edits they make           |
 | `DataLogic.kt`, `DataMeter.kt`           | The mobile-data meter and limits                                  |
 | `AppAccount.kt`, `GateLogic.kt`, `AccountLogic.kt` | Discord sign-in and the rule for who may host publicly  |
@@ -143,7 +146,7 @@ relay is the same Go code the desktop app and the command-line client use, compi
 | `ServerDelete.kt`                        | Deleting the server safely                                        |
 | `UpdateLogic.kt`, `Updater.kt`           | The self-updater                                                  |
 | `app/src/main/cpp/`                      | The JNI launcher that starts the JVM                              |
-| `tools/publish-android.sh`               | How the official build is published (you do not need it)          |
+| `tools/publish-release.sh`               | How the official build is published (you do not need it)          |
 
 The pure logic (tuning, YAML edits, the data meter, update checks, the Discord gate, the address backup crypto) has
 JUnit tests in `app/src/test`. The backup test opens a blob made by the desktop app's code, so the two stay compatible.
