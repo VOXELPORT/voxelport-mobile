@@ -44,7 +44,7 @@ private fun human(n: Long): String {
     return (if (v >= 100) "%.0f".format(v) else "%.1f".format(v)) + " " + u[i]
 }
 
-/** A plain file browser for the server folder: see plugins/mods/config, import jars, delete. */
+/** A plain file browser for the server folder: see plugins/mods/config, edit text files, import jars, delete. */
 @Composable
 fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -54,6 +54,7 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
     var msg by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf<File?>(null) }
     var working by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<TextFile.Doc?>(null) }
 
     val entries = remember(dir, tick) {
         (dir.listFiles { f -> !f.name.startsWith(".vp-import") } ?: emptyArray()).sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
@@ -82,6 +83,19 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
                 n == 1 -> t("Added 1 file — restart the server to load it.")
                 n > 1 -> t("Added {n} files — restart the server to load them.", "n" to n)
                 else -> t("Couldn't add those files.")
+            }
+        }
+    }
+
+    fun openFile(f: File) {
+        scope.launch {
+            when (val r = withContext(Dispatchers.IO) { TextFile.open(f) }) {
+                is TextFile.Result.Opened -> { msg = ""; editing = r.doc }
+                is TextFile.Result.Refused -> msg = when (r.why) {
+                    TextFile.Why.TOO_BIG -> t("{name} is too big to edit here (the limit is 256 KB).", "name" to f.name)
+                    TextFile.Why.NOT_TEXT -> t("{name} is not a text file, so it can't be edited.", "name" to f.name)
+                    TextFile.Why.UNREADABLE -> t("Couldn't read {name}.", "name" to f.name)
+                }
             }
         }
     }
@@ -136,7 +150,7 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
         }) { Text("New folder", color = Grass) }
         if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (msg.isNotEmpty()) Text(msg, color = Ink, fontSize = 13.sp)
-        Text("Drop plugin .jar files in plugins/ (mods/ for Fabric). Changes apply when the server restarts.", color = Muted, fontSize = 12.sp)
+        Text("Drop plugin .jar files in plugins/ (mods/ for Fabric). Changes apply when the server restarts. Tap a text file to edit it.", color = Muted, fontSize = 12.sp)
 
         if (entries.isEmpty()) {
             Text("Empty folder.", color = Muted, modifier = Modifier.padding(top = 12.dp))
@@ -144,7 +158,7 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(entries, key = { it.path }) { f ->
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).border(1.dp, VP.Line, RoundedCornerShape(10.dp)).clickable { if (f.isDirectory) { dir = f } }.padding(14.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).border(1.dp, VP.Line, RoundedCornerShape(10.dp)).clickable { if (f.isDirectory) { dir = f } else openFile(f) }.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(if (f.isDirectory) "📁" else "📄", fontSize = 20.sp, modifier = Modifier.padding(end = 10.dp))
@@ -165,6 +179,8 @@ fun FilesScreen(root: File, serverAlive: Boolean, onBack: () -> Unit) {
             }
         }
     }
+
+    editing?.let { doc -> TextEditorScreen(doc, serverAlive) { editing = null; tick++ } }
 
     confirmDelete?.let { f ->
         AlertDialog(
