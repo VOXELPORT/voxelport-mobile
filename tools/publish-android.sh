@@ -10,6 +10,9 @@
 # entry and a fresh manifest can never point at a stale cached APK.
 set -euo pipefail
 
+echo "Retired: use tools/publish-release.sh from the PC. The server this script ran on is gone." >&2
+exit 1
+
 APK=${1:?usage: publish-android.sh <apk> "<release notes>"}
 NOTES=${2:-}
 DIR=/opt/voxelport-web/files

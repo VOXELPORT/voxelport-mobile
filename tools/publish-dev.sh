@@ -12,14 +12,14 @@
 #
 # The secret is devToken in dev.properties (not in git). Anyone with the link can download the dev build, so treat it like a password.
 # The real app never reads this feed (its feeds are fixed in build.gradle.kts), and the dev app never reads the real one.
-# Needs ssh access to the site server (same key as website/deploy/deploy.sh).
+# Needs ssh access to the site server (Oracle server, key ~/.ssh/oracle-voxelport.key).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NOTES="${1:-Dev build}"
-HOST="${DEPLOY_HOST:-root@129.121.170.249}"
-KEY="${DEPLOY_KEY:-$HOME/.ssh/voxelport_vps}"
-DIR=/opt/voxelport-web/files
+HOST="${DEPLOY_HOST:-ubuntu@130.210.98.44}"
+KEY="${DEPLOY_KEY:-$HOME/.ssh/oracle-voxelport.key}"
+DIR=/srv/voxelport-dl
 SITE=https://voxelport.in
 
 TOKEN="$(sed -n 's/^devToken=//p' dev.properties 2>/dev/null | tr -d '\r' | head -1)"

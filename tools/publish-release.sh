@@ -11,9 +11,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NOTES="${1:?usage: publish-release.sh \"release notes\"}"
-HOST="${DEPLOY_HOST:-root@129.121.170.249}"
-KEY="${DEPLOY_KEY:-$HOME/.ssh/voxelport_vps}"
-DIR=/opt/voxelport-web/files
+HOST="${DEPLOY_HOST:-ubuntu@130.210.98.44}"
+KEY="${DEPLOY_KEY:-$HOME/.ssh/oracle-voxelport.key}"
+DIR=/srv/voxelport-dl
 SITE=https://voxelport.in
 APK="${APK:-app/build/outputs/apk/release/app-release.apk}"
 BT="${BUILD_TOOLS:-/c/Users/Trazverse/android-build/sdk/build-tools/35.0.0}"
