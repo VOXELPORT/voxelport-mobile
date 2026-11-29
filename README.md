@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **The VoxelPort Android app is discontinued.** If you already have it, it keeps working, but it gets no more updates or fixes, and it is no longer offered for new installs.
+>
+> VoxelPort carries on as the [Windows app](https://voxelport.in/download) and the [terminal app for Linux and Windows](https://voxelport.in/terminal).
+
 <p align="center">
   <img src="https://voxelport.in/logo.png" alt="VoxelPort" width="96" />
 </p>
